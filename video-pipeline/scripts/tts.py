@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Generate one narration WAV per line from the manifest.
+
+Usage: python3 tts.py <manifest.json> <out_dir> [--placeholder]
+
+Real mode calls the OpenAI Speech API (same API this repo demos) with the
+voice direction from the production spec, one request per narration line so
+the pauses can be laid in exactly during assembly. Clips that already exist
+are skipped, so a partial run resumes for free.
+
+--placeholder uses espeak-ng (or timed silence) so the full assembly can be
+validated end-to-end without an API key. Swap in real clips by re-running
+without the flag after deleting the placeholder WAVs.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import urllib.request
+
+API_URL = "https://api.openai.com/v1/audio/speech"
+
+
+def iter_lines(manifest):
+    for shot in manifest["shots"]:
+        for ev in shot["events"]:
+            if ev["kind"] == "line":
+                yield shot, ev
+
+
+def synth_openai(text, out_path, voice_cfg, instructions):
+    body = json.dumps({
+        "model": voice_cfg.get("model", "gpt-4o-mini-tts"),
+        "voice": voice_cfg.get("voice", "ash"),
+        "speed": voice_cfg.get("speed", 1.0),
+        "input": text,
+        "instructions": instructions,
+        "response_format": "wav",
+    }).encode()
+    req = urllib.request.Request(API_URL, data=body, headers={
+        "Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}",
+        "Content-Type": "application/json",
+    })
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        data = resp.read()
+    with open(out_path, "wb") as f:
+        f.write(data)
+
+
+def synth_placeholder(text, out_path):
+    try:
+        subprocess.run(
+            ["espeak-ng", "-v", "en-us+m3", "-s", "135", "-p", "35", "-w", out_path, text],
+            check=True, capture_output=True)
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        dur = max(1.0, len(text.split()) / (140 / 60.0))
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", f"anullsrc=r=24000:cl=mono:d={dur:.2f}", out_path], check=True)
+
+
+def main():
+    manifest_path, out_dir = sys.argv[1], sys.argv[2]
+    placeholder = "--placeholder" in sys.argv
+    with open(manifest_path) as f:
+        manifest = json.load(f)
+    os.makedirs(out_dir, exist_ok=True)
+
+    voice_cfg = manifest.get("voice", {})
+    base_instructions = voice_cfg.get("instructions", "Flat, tired, matter-of-fact.")
+
+    if not placeholder and "OPENAI_API_KEY" not in os.environ:
+        sys.exit("OPENAI_API_KEY is not set. Export it, or run with --placeholder.")
+
+    done = skipped = 0
+    for shot, ev in iter_lines(manifest):
+        out_path = os.path.join(out_dir, f"{ev['id']}.wav")
+        if os.path.exists(out_path):
+            skipped += 1
+            continue
+        if placeholder:
+            synth_placeholder(ev["text"], out_path)
+        else:
+            instructions = base_instructions
+            if ev.get("instructions"):
+                instructions = base_instructions + " For this line specifically: " + ev["instructions"]
+            synth_openai(ev["text"], out_path, voice_cfg, instructions)
+        done += 1
+        print(f"  {ev['id']} ({shot['id']}) {'[placeholder]' if placeholder else ''} {ev['text'][:60]}")
+    print(f"tts: {done} generated, {skipped} already present")
+
+
+if __name__ == "__main__":
+    main()
