@@ -8,9 +8,15 @@ thumbnail comps.
 ## Run it
 
 ```bash
-export OPENAI_API_KEY=sk-...   # same key this repo's demo app uses
+pip install edge-tts           # narration voice (free, no API key)
+export OPENAI_API_KEY=sk-...   # only needed for the generated stills
 ./run_all.sh
 ```
+
+Narration uses **Microsoft Edge TTS, voice `en-US-AndrewNeural`** ("Andrew"),
+which is free and keyless. Without `OPENAI_API_KEY`, `./run_all.sh` still
+builds the episode with real Andrew narration and placeholder slate frames;
+add the key later and re-run to fill in the gpt-image-1 stills.
 
 Outputs land in `output/`:
 
@@ -28,12 +34,24 @@ No API key yet? `./run_all.sh --preview` builds the whole thing with
 espeak placeholder narration and dark slate frames — full assembly, real
 audio bed, real timing — so you can check pacing before spending anything.
 
-**Approximate API cost per full build:** ~21 image-shot stills + 3 thumbnails
-on `gpt-image-1` (high, 1536×1024) ≈ $4–6; 62 narration lines (~1,430 words)
-on `gpt-4o-mini-tts` ≈ well under $1. Both stages are idempotent — existing
-files are skipped, so a re-run after tweaking one prompt only regenerates
-that one asset. To regenerate one shot: delete `assets/frames/S09.png` (or
+**Approximate API cost per full build:** narration is free (Edge TTS);
+~21 image-shot stills + 3 thumbnails on `gpt-image-1` (high, 1536×1024)
+≈ $4–6. Both stages are idempotent — existing files are skipped, so a
+re-run after tweaking one prompt only regenerates that one asset. To
+regenerate one shot: delete `assets/frames/S09.png` (or
 `assets/tts/L039.wav`) and re-run.
+
+**Switching voices:** the `voice` block in
+`script/episode01.overrides.json` selects the engine. `"engine": "edge"`
+(current) uses Andrew with `rate`/`pitch` controls; `"engine": "openai"`
+plus the fields in `openai_alternative` uses `gpt-4o-mini-tts`, which costs
+a little but honors the per-line delivery instructions (the marked
+exception on "And the doors opened.", the dead-flat "Four fine."). Edge TTS
+has no per-line direction — Andrew reads everything in one register.
+
+Note for remote/CI runs: Edge TTS talks to `speech.platform.bing.com`;
+sandboxed environments that block that host must run the TTS stage
+elsewhere (the clips in `assets/tts/` are then reused as-is).
 
 ## Pipeline
 

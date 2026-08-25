@@ -2,9 +2,11 @@
   "episode": "01",
   "output_basename": "no-fourth-floor-ep01",
   "voice": {
-    "model": "gpt-4o-mini-tts",
-    "voice": "ash",
-    "speed": 0.93,
+    "engine": "edge",
+    "voice": "en-US-AndrewNeural",
+    "rate": "-10%",
+    "pitch": "+0Hz",
+    "openai_alternative": { "engine": "openai", "model": "gpt-4o-mini-tts", "voice": "ash", "speed": 0.93 },
     "instructions": "A tired night-shift security guard in his forties, describing his job. Flat, matter-of-fact, unhurried, low energy. He is not trying to scare anyone and never rises above conversational volume. Slight vocal fry, plain American accent, small natural hesitations. No dramatics, no announcer polish."
   },
   "shots": {
