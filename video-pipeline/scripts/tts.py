@@ -27,6 +27,7 @@ import time
 import urllib.request
 
 API_URL = "https://api.openai.com/v1/audio/speech"
+PIPELINE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def iter_lines(manifest):
@@ -53,6 +54,35 @@ def synth_openai(text, out_path, voice_cfg, instructions):
         data = resp.read()
     with open(out_path, "wb") as f:
         f.write(data)
+
+
+def synth_piper(text, out_path, voice_cfg, line_cfg=None):
+    """Piper — a local neural TTS. No API key, no network once the voice is on disk.
+
+    length_scale slows the read (the guard is tired, not brisk) and can be
+    raised per line for the few beats the script marks as slower.
+    """
+    line_cfg = line_cfg or {}
+    model = voice_cfg.get("model", "assets/voices/en-us-ryan-high.onnx")
+    if not os.path.isabs(model):
+        model = os.path.join(PIPELINE_ROOT, model)
+    if not os.path.exists(model):
+        raise SystemExit(
+            f"piper voice not found: {model}\n"
+            "Fetch one, e.g.:\n"
+            "  mkdir -p assets/voices && cd assets/voices && curl -L -O \\\n"
+            "    https://github.com/rhasspy/piper/releases/download/v0.0.2/"
+            "voice-en-us-ryan-high.tar.gz && tar xzf voice-en-us-ryan-high.tar.gz")
+    cmd = ["piper", "-m", model, "-f", out_path,
+           "--length_scale", str(line_cfg.get("length_scale",
+                                              voice_cfg.get("length_scale", 1.0))),
+           "--noise_scale", str(voice_cfg.get("noise_scale", 0.667)),
+           "--noise_w", str(voice_cfg.get("noise_w", 0.8)),
+           "--sentence_silence", str(voice_cfg.get("sentence_silence", 0.2))]
+    cfg = model + ".json"
+    if os.path.exists(cfg):
+        cmd += ["-c", cfg]
+    subprocess.run(cmd, input=text.encode(), check=True, capture_output=True, timeout=300)
 
 
 def synth_edge(text, out_path, voice_cfg):
@@ -107,12 +137,12 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
 
     voice_cfg = manifest.get("voice", {})
-    engine = voice_cfg.get("engine", "edge")
+    engine = voice_cfg.get("engine", "piper")
     base_instructions = voice_cfg.get("instructions", "Flat, tired, matter-of-fact.")
 
     if not placeholder and engine == "openai" and "OPENAI_API_KEY" not in os.environ:
         sys.exit("OPENAI_API_KEY is not set. Export it, switch the voice engine "
-                 "to \"edge\", or run with --placeholder.")
+                 "to \"piper\", or run with --placeholder.")
 
     done = skipped = 0
     for shot, ev in iter_lines(manifest):
@@ -122,6 +152,8 @@ def main():
             continue
         if placeholder:
             synth_placeholder(ev["text"], out_path)
+        elif engine == "piper":
+            synth_piper(ev["text"], out_path, voice_cfg, ev)
         elif engine == "edge":
             synth_edge(ev["text"], out_path, voice_cfg)
         else:

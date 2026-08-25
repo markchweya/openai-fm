@@ -20,18 +20,19 @@ IMG_MODE=""
 FLAG=""
 if [[ "${1:-}" == "--preview" ]]; then
   TTS_MODE="--placeholder"
-  IMG_MODE="--placeholder"
   FLAG="--preview"
 else
-  if ! command -v edge-tts >/dev/null; then
-    echo "edge-tts is not installed. Run: pip install edge-tts" >&2
+  if ! command -v piper >/dev/null; then
+    echo "piper is not installed. Run: pip install piper-tts" >&2
     exit 1
   fi
+fi
+if [[ "${1:-}" == "--openai-images" || "${2:-}" == "--openai-images" ]]; then
   if [[ -z "${OPENAI_API_KEY:-}" ]]; then
-    echo "NOTE: OPENAI_API_KEY is not set — narration will be real (Edge TTS)," >&2
-    echo "      but stills will be placeholder slates until you provide a key." >&2
-    IMG_MODE="--placeholder"
+    echo "--openai-images needs OPENAI_API_KEY." >&2
+    exit 1
   fi
+  IMG_MODE="--openai"
 fi
 
 mkdir -p assets output

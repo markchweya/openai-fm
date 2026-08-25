@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Generate one still frame per image shot, plus the three thumbnail bases.
 
-Usage: python3 images.py <manifest.json> <out_dir> [--placeholder]
+Usage: python3 images.py <manifest.json> <out_dir> [--procedural|--openai]
 
-Real mode calls the OpenAI Images API (gpt-image-1) with a shared CCTV style
-prefix plus the per-shot prompt from the overrides (falling back to the [V]
-cue text). The heavy CCTV treatment — desaturation, green cast, grain,
-vignette, timestamp — is applied later in ffmpeg, so prompts ask for clean,
-dim, naturalistic frames. Existing files are skipped.
+Default (--procedural) draws each shot with scenes.py: hospital corridors in
+one-point perspective, the eleven-button elevator panel, stairwell landings,
+the monitor bank. No API key, no network, deterministic — so the four
+button-panel shots come out pixel-identical, which the repeated framing needs.
 
---placeholder renders dark slates with the shot label so assembly can be
-validated without an API key.
+--openai calls the Images API (gpt-image-1) instead, using the per-shot
+prompt from the overrides, for photoreal stills. Either way the CCTV
+treatment — desaturation, green cast, grain, vignette, timestamp — is applied
+later in ffmpeg, so prompts and scenes both stay clean and dim.
+
+Existing files are skipped, so you can mix: render everything procedurally,
+delete the few frames you want photoreal, and re-run with --openai.
 """
 
 import base64
@@ -47,28 +51,29 @@ def gen_openai(prompt, out_path, size="1536x1024"):
         f.write(png)
 
 
-def gen_placeholder(label, sublabel, out_path, w=1536, h=1024):
-    from PIL import Image, ImageDraw
-    img = Image.new("RGB", (w, h), (14, 16, 14))
-    d = ImageDraw.Draw(img)
-    # faint floor/wall hint so the frame reads as "a room" at a glance
-    d.polygon([(0, h), (w, h), (int(w * 0.72), int(h * 0.58)), (int(w * 0.28), int(h * 0.58))],
-              fill=(22, 25, 22))
-    d.line([(int(w * 0.28), int(h * 0.58)), (int(w * 0.72), int(h * 0.58))], fill=(38, 44, 38), width=2)
-    d.text((w // 2, int(h * 0.42)), label, fill=(70, 82, 70), anchor="mm")
-    d.text((w // 2, int(h * 0.48)), sublabel[:80], fill=(46, 54, 46), anchor="mm")
-    img.save(out_path)
+def gen_procedural(spec, out_path):
+    """Draw the shot with scenes.py. `spec` is the shot or thumbnail dict."""
+    import scenes
+    scene = spec.get("scene")
+    if not scene:
+        raise SystemExit(
+            f"{spec.get('id', spec.get('name'))} has no \"scene\" key — add one in "
+            f"episode01.overrides.json (options: {', '.join(sorted(scenes.SCENES))})")
+    scenes.render(scene, out_path, **spec.get("scene_args", {}))
 
 
 def main():
     manifest_path, out_dir = sys.argv[1], sys.argv[2]
-    placeholder = "--placeholder" in sys.argv
+    use_openai = "--openai" in sys.argv
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     with open(manifest_path) as f:
         manifest = json.load(f)
     os.makedirs(out_dir, exist_ok=True)
 
-    if not placeholder and "OPENAI_API_KEY" not in os.environ:
-        sys.exit("OPENAI_API_KEY is not set. Export it, or run with --placeholder.")
+    if use_openai and "OPENAI_API_KEY" not in os.environ:
+        sys.exit("OPENAI_API_KEY is not set. Export it, or drop --openai to draw "
+                 "the frames procedurally.")
+    mode = "openai" if use_openai else "procedural"
 
     done = skipped = 0
     for shot in manifest["shots"]:
@@ -78,25 +83,24 @@ def main():
         if os.path.exists(out_path):
             skipped += 1
             continue
-        prompt = STYLE_PREFIX + shot.get("prompt", shot["visual"])
-        if placeholder:
-            gen_placeholder(shot["id"], shot["visual"], out_path)
+        if use_openai:
+            gen_openai(STYLE_PREFIX + shot.get("prompt", shot["visual"]), out_path)
         else:
-            gen_openai(prompt, out_path)
+            gen_procedural(shot, out_path)
         done += 1
-        print(f"  {shot['id']} {'[placeholder]' if placeholder else ''} {shot['visual'][:60]}")
+        print(f"  {shot['id']} [{mode}] {shot['visual'][:58]}")
 
     for thumb in manifest.get("thumbnails", []):
         out_path = os.path.join(out_dir, f"{thumb['name']}.png")
         if os.path.exists(out_path):
             skipped += 1
             continue
-        if placeholder:
-            gen_placeholder(thumb["name"], thumb["text"], out_path)
-        else:
+        if use_openai:
             gen_openai(thumb["prompt"], out_path)
+        else:
+            gen_procedural(thumb, out_path)
         done += 1
-        print(f"  {thumb['name']}")
+        print(f"  {thumb['name']} [{mode}]")
     print(f"images: {done} generated, {skipped} already present")
 
 

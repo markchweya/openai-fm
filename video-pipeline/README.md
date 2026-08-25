@@ -8,15 +8,25 @@ thumbnail comps.
 ## Run it
 
 ```bash
-pip install edge-tts           # narration voice (free, no API key)
-export OPENAI_API_KEY=sk-...   # only needed for the generated stills
+pip install piper-tts
+mkdir -p assets/voices && cd assets/voices \
+  && curl -L -O https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-en-us-ryan-high.tar.gz \
+  && tar xzf voice-en-us-ryan-high.tar.gz && cd ../..
 ./run_all.sh
 ```
 
-Narration uses **Microsoft Edge TTS, voice `en-US-AndrewNeural`** ("Andrew"),
-which is free and keyless. Without `OPENAI_API_KEY`, `./run_all.sh` still
-builds the episode with real Andrew narration and placeholder slate frames;
-add the key later and re-run to fill in the gpt-image-1 stills.
+No API key required. Narration is **Piper**, a local neural TTS, using the
+`en-us-ryan-high` voice slowed to `length_scale` 1.2 for the tired,
+unhurried read the spec asks for. Frames are **drawn procedurally** by
+`scripts/scenes.py` — corridors in one-point perspective, the eleven-button
+panel, stairwell landings, the monitor bank — then graded to CCTV in ffmpeg.
+
+Everything runs offline. Two optional upgrades, both a drop-in swap:
+
+| Want | Do |
+|---|---|
+| Photoreal stills instead of drawn ones | `export OPENAI_API_KEY=… && ./run_all.sh --openai-images` |
+| A different narration voice | edit `voice.engine` in `script/episode01.overrides.json` — `piper` (default), `edge` (Microsoft Andrew, needs `pip install edge-tts` and network), or `openai` (needs a key, supports per-line delivery direction) |
 
 Outputs land in `output/`:
 
@@ -30,28 +40,27 @@ Outputs land in `output/`:
 | `thumbs/*.png` | three thumbnail variants, text burned in, CCTV treatment |
 | `timeline.json` | computed shot timing (debugging) |
 
-No API key yet? `./run_all.sh --preview` builds the whole thing with
-espeak placeholder narration and dark slate frames — full assembly, real
-audio bed, real timing — so you can check pacing before spending anything.
+`./run_all.sh --preview` swaps in espeak narration and a fast encode if you
+only want to check pacing.
 
-**Approximate API cost per full build:** narration is free (Edge TTS);
-~21 image-shot stills + 3 thumbnails on `gpt-image-1` (high, 1536×1024)
-≈ $4–6. Both stages are idempotent — existing files are skipped, so a
-re-run after tweaking one prompt only regenerates that one asset. To
-regenerate one shot: delete `assets/frames/S09.png` (or
-`assets/tts/L039.wav`) and re-run.
+Every stage is idempotent — existing files are skipped — so a re-run after
+tweaking one thing only rebuilds that thing. To redo one shot or one line,
+delete `assets/frames/S09.png` or `assets/tts/L039.wav` and run again.
 
-**Switching voices:** the `voice` block in
-`script/episode01.overrides.json` selects the engine. `"engine": "edge"`
-(current) uses Andrew with `rate`/`pitch` controls; `"engine": "openai"`
-plus the fields in `openai_alternative` uses `gpt-4o-mini-tts`, which costs
-a little but honors the per-line delivery instructions (the marked
-exception on "And the doors opened.", the dead-flat "Four fine."). Edge TTS
-has no per-line direction — Andrew reads everything in one register.
+**Cost:** zero by default. Only `--openai-images` spends anything: ~21
+stills + 3 thumbnails on `gpt-image-1` (high, 1536×1024) ≈ $4–6.
 
-Note for remote/CI runs: Edge TTS talks to `speech.platform.bing.com`;
-sandboxed environments that block that host must run the TTS stage
-elsewhere (the clips in `assets/tts/` are then reused as-is).
+**Tuning the read.** Piper's `length_scale` is the main dial — higher is
+slower and more tired. It's 1.2 globally in the `voice` block, and can be
+raised per line in `lines` (the script's marked beats — "And the doors
+opened.", "Four fine.", "I check every night." — are already set higher).
+Piper carries no emotional direction beyond pacing; the `openai` engine is
+the option that honours the written delivery notes.
+
+**Voices.** `en-us-ryan-high` is the default. Other Piper voices come from
+the same GitHub release (`voice-en-us-lessac-high`, `voice-en-us-libritts-high`,
+…) — download, extract into `assets/voices/`, and point `voice.model` at the
+`.onnx`. The voice is 22.05 kHz, which suits the found-footage treatment.
 
 ## Pipeline
 
@@ -67,9 +76,10 @@ script/episode01.md ──ᵃ──> assets/manifest.json
                      output/*.mp4, thumbs
 
 a. scripts/parse_script.py   [V]/[A]/[P]/[TXT] cues -> shot manifest
-b. scripts/tts.py            one OpenAI TTS call per line (voice: ash,
-                             flat/tired instruction set, per-line overrides)
-c. scripts/images.py         gpt-image-1, one clean dim still per shot;
+b. scripts/tts.py            one Piper clip per line, slowed per the spec
+                             (engines: piper | edge | openai)
+c. scripts/images.py         one still per shot, drawn by scenes.py
+                             (or gpt-image-1 with --openai);
                              the CCTV look is added in ffmpeg, not prompted
 d. scripts/audiobed.py       fully synthesized, no API: HVAC hum, ballast
                              buzz, stairwell reverb tone, elevator drone,
@@ -116,18 +126,23 @@ e. scripts/assemble.py       timeline -> per-shot CCTV renders -> audio mix
 ## Known gaps / notes
 
 - **Runtime.** The script's header targets 21–24 min assuming ~3,000
-  narration words, but the script as written contains ~1,430. As assembled
-  (placeholder voice) the episode runs ≈ 11–13 min; real TTS at 0.93 speed
-  will land in the same range. Getting to 22 min means roughly doubling the
+  narration words, but the script as written contains ~1,430. Assembled at
+  `length_scale` 1.2 the episode runs ≈ 9.5 min. Raising `length_scale`
+  buys a minute or two; getting to 22 min means roughly doubling the
   narration, not padding shots — the shot count is deliberately low and the
   assembler will absorb new lines automatically.
+- **The drawn frames are stylised, not photoreal.** They are built from
+  geometry, so they read as clean architectural CCTV rather than a
+  photograph — which suits the fixed-camera treatment, but is a distinct
+  look. `--openai-images` swaps in photoreal stills shot-for-shot with no
+  other changes.
 - No end card yet (the script calls for 4 s of black *before* any end card;
   the black is there, the card is an asset for when the channel has one).
 - The electrical tick synced to the floor-9 flicker is not implemented; the
   ballast buzz covers that shot.
-- Image generation is prompt-seeded per shot but not style-locked across
-  shots beyond the shared prompt prefix + shared ffmpeg grade. If shot-to-
-  shot consistency isn't tight enough, regenerate individual frames, or
-  switch `images.py` to the edits endpoint using a reference frame.
+- **File sizes.** Temporal grain defeats inter-frame compression, so shots
+  are encoded with `-tune grain` and a 10 Mbps cap; the master still lands
+  in the hundreds of MB. That is fine for a YouTube upload — transcode down
+  if you need to move it around.
 - Episode 02+ : point `run_all.sh` at a new `script/episodeNN.md` — the cue
   grammar is the contract.

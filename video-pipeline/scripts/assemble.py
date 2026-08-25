@@ -206,11 +206,16 @@ def render_shot(shot, frames_dir, render_dir, vertical=False, preview=False,
     else:
         src = ["-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}",
                "-i", os.path.join(frames_dir, shot["id"] + ".png")]
-    crf, preset = ("28", "veryfast") if preview else ("20", "medium")
+    # Temporal grain makes every frame unique, so inter-frame prediction buys
+    # almost nothing and the bitrate runs away. -tune grain plus a capped rate
+    # keeps the texture without producing multi-hundred-megabyte segments.
+    crf, preset = ("30", "veryfast") if preview else ("24", "medium")
+    rate = "4M" if preview else "10M"
     run(["ffmpeg", "-y", "-v", "error"] + src +
         ["-filter_complex_script", script, "-map", "[v]",
          "-c:v", "libx264", "-preset", preset, "-crf", crf,
-         "-t", f"{dur:.3f}", "-f", "mpegts", out])
+         "-tune", "grain", "-maxrate", rate, "-bufsize", "20M",
+         "-g", str(FPS * 2), "-t", f"{dur:.3f}", "-f", "mpegts", out])
     return out
 
 
@@ -229,7 +234,8 @@ def concat_ts(segments, out_path, audio=None, trim=None, afade_out=None):
         cmd += ["-filter_complex",
                 f"[0:v]trim=start={ss:.3f}:end={to:.3f},setpts=PTS-STARTPTS[v];[1:a]{af}[a]",
                 "-map", "[v]", "-map", "[a]", "-c:a", "aac", "-b:a", "192k",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "20"]
+                "-c:v", "libx264", "-preset", "medium", "-crf", "24",
+                "-tune", "grain", "-maxrate", "10M", "-bufsize", "20M"]
     elif audio:
         cmd += ["-filter_complex", f"[1:a]{af}[a]", "-map", "0:v", "-map", "[a]",
                 "-c:a", "aac", "-b:a", "192k", "-c:v", "copy"]
